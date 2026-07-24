@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ticker Tape — Mutability Demo</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg:      #0d1117;
+    --panel:   #161b22;
+    --panel-2: #1c232d;
+    --line:    #2a313c;
+    --text:    #e6edf3;
+    --muted:   #8b949e;
+    --green:   #2ee08a;
+    --red:     #ff4d5e;
+    --yellow:  #ffc933;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    overflow-x: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Bottom padding clears the pinned ticker so it never covers a chart. */
+  .wrap { max-width: 1680px; margin: 0 auto; padding: 22px 30px 90px; }
+
+  /* ── header ───────────────────────────────────────────── */
+  header { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+  h1 { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+  .sub { font-size: 19px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+
+  .badge {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 5px 13px;
+    border-radius: 6px;
+    border: 1px solid currentColor;
+    transition: color .25s, background .25s;
+  }
+  .badge.mutable    { color: var(--red);    background: rgba(255,77,94,.12); }
+  .badge.cow        { color: var(--yellow); background: rgba(255,201,51,.12); }
+  .badge.structural { color: var(--green);  background: rgba(46,224,138,.12); }
+
+  /* ── controls ─────────────────────────────────────────── */
+  .controls {
+    display: flex; align-items: center; gap: 30px; flex-wrap: wrap;
+    margin: 22px 0 20px; padding: 16px 20px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .modes { display: flex; gap: 10px; }
+  .modes button {
+    font: 600 17px/1 inherit;
+    padding: 12px 24px;
+    border-radius: 9px;
+    background: var(--panel-2);
+    color: var(--muted);
+    border: 1.5px solid var(--line);
+    cursor: pointer;
+    transition: all .18s;
+  }
+  .modes button:hover { color: var(--text); border-color: #3a424f; }
+  .modes button[data-mode="mutable"].on    { background: var(--red);    border-color: var(--red);    color: #2b0206; }
+  .modes button[data-mode="cow"].on        { background: var(--yellow); border-color: var(--yellow); color: #2b2000; }
+  .modes button[data-mode="structural"].on { background: var(--green);  border-color: var(--green);  color: #002415; }
+  .modes button.on { font-weight: 700; }
+
+  .slider-box { display: flex; align-items: center; gap: 16px; flex: 1; min-width: 380px; }
+  .slider-box label { font-size: 17px; color: var(--muted); white-space: nowrap; }
+  .slider-box b { color: var(--text); font-family: var(--mono); font-size: 20px; }
+  input[type=range] {
+    flex: 1; height: 6px; -webkit-appearance: none; appearance: none;
+    background: var(--line); border-radius: 3px; outline: none; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--text); border: 3px solid var(--bg); cursor: pointer;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--text); border: 3px solid var(--bg); cursor: pointer;
+  }
+
+  /* ── metric + bigO row ────────────────────────────────── */
+  /* minmax(0,1fr) matters: plain 1fr refuses to shrink below the min-content
+     width of the big numerals, which overflows the row on a narrow projector
+     and pushes the Big-O panel off screen. */
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 1.35fr; gap: 16px; }
+  @media (max-width: 1450px) {
+    .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #bigo { grid-column: 1 / -1; }
+    #bigo .rows { display: flex; gap: 40px; }
+  }
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 20px 18px;
+  }
+  .card .k {
+    font-size: 13px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600;
+  }
+  /* Numerals scale with the viewport so the deck reads on any projector. */
+  .card .v {
+    font-family: var(--mono); font-size: clamp(30px, 3.1vw, 54px); font-weight: 700;
+    line-height: 1.1; margin-top: 6px; font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .card .u { font-size: 0.5em; color: var(--muted); font-weight: 500; }
+  .card .foot {
+    font-size: clamp(12px, 0.92vw, 15px); color: var(--muted);
+    margin-top: 4px; font-family: var(--mono); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .good { color: var(--green); } .warn { color: var(--yellow); } .bad { color: var(--red); }
+
+  /* big O panel */
+  #bigo { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  #bigo .row { font-family: var(--mono); font-size: clamp(18px, 1.55vw, 26px); font-weight: 700; white-space: nowrap; }
+  #bigo .row span.lbl { color: var(--muted); font-weight: 500; font-size: 0.68em; display: inline-block; width: 4.6em; }
+  #bigo .correctness { font-family: var(--mono); font-size: clamp(18px, 1.55vw, 26px); font-weight: 700; margin-top: 6px; }
+  #bigo .note { font-size: 14px; color: var(--muted); font-family: var(--mono); }
+  @keyframes flash {
+    0%   { box-shadow: 0 0 0 0 var(--flash); border-color: var(--flash); transform: scale(1); }
+    18%  { box-shadow: 0 0 34px 6px var(--flash); border-color: var(--flash); transform: scale(1.025); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  #bigo.flash { animation: flash 1s ease-out; }
+
+  /* ── charts ───────────────────────────────────────────── */
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+  @media (max-width: 1000px) { .charts { grid-template-columns: minmax(0, 1fr); } }
+  .chart-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px 10px; }
+  .chart-card h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+  .chart-card .legend { font-size: 13px; color: var(--muted); display: flex; gap: 16px; margin-bottom: 6px; flex-wrap: wrap; }
+  .chart-card .legend i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+  .chart-box { height: 260px; }
+
+  /* ── ticker ───────────────────────────────────────────── */
+  .ticker {
+    margin: 0; padding: 0;
+    background: #05070a; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    overflow: hidden; white-space: nowrap; position: sticky; bottom: 0;
+  }
+  .ticker .track {
+    display: inline-block; padding: 13px 0;
+    animation: slide 42s linear infinite;
+  }
+  @keyframes slide { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .ticker .cell {
+    display: inline-block; font-family: var(--mono); font-size: 21px;
+    font-weight: 600; padding: 0 26px; font-variant-numeric: tabular-nums;
+  }
+  .ticker .cell .s { color: var(--muted); margin-right: 11px; font-weight: 500; }
+  .ticker .cell.up   { color: var(--green); }
+  .ticker .cell.down { color: var(--red); }
+  .ticker .cell.flat { color: var(--muted); }
+
+  .status { font-size: 13px; color: var(--muted); font-family: var(--mono); padding: 7px 30px; }
+  .status.err { color: var(--red); }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Ticker&nbsp;Tape</h1>
+    <div class="sub">
+      <span>Strategy:</span>
+      <span class="badge mutable" id="badge">Mutable</span>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="modes">
+      <button data-mode="mutable" class="on">Mutable</button>
+      <button data-mode="cow">CoW</button>
+      <button data-mode="structural">Structural</button>
+    </div>
+    <div class="slider-box">
+      <label>Simulated Clients: <b id="clientsLabel">0</b></label>
+      <input type="range" id="clients" min="1" max="2000" step="1" value="1" />
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="k">Cache Hit Rate</div>
+      <div class="v good" id="hitRate">—<span class="u">%</span></div>
+      <div class="foot" id="readsFoot">&nbsp;</div>
+    </div>
+
+    <div class="card">
+      <div class="k">Inconsistent Reads</div>
+      <div class="v good" id="torn">0</div>
+      <div class="foot" id="tornFoot">0 / sec</div>
+    </div>
+
+    <div class="card">
+      <div class="k">Avg Latency</div>
+      <div class="v" id="latency">—<span class="u">ms</span></div>
+      <div class="foot" id="writesFoot">&nbsp;</div>
+    </div>
+
+    <div class="card">
+      <div class="k">Heap Memory</div>
+      <div class="v" id="heap">—<span class="u">MB</span></div>
+      <div class="foot" id="heapFoot">heapUsed</div>
+    </div>
+
+    <div class="card" id="bigo">
+      <div class="rows">
+        <div class="row"><span class="lbl">Write</span><span id="wbig">O(1)</span></div>
+        <div class="row"><span class="lbl">Read</span><span id="rbig">O(1)</span></div>
+      </div>
+      <div class="correctness bad" id="correct">&#10007; UNSAFE</div>
+      <div class="note" id="bignote">in-place mutation of shared state</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-card">
+      <h2>Inconsistent Reads Over Time</h2>
+      <div class="legend">
+        <span><i style="background:#ff4d5e"></i>Mutable</span>
+        <span><i style="background:#ffc933"></i>CoW</span>
+        <span><i style="background:#2ee08a"></i>Structural</span>
+        <span>&mdash; last 60s, line colored by active strategy</span>
+      </div>
+      <div class="chart-box"><canvas id="chartTorn"></canvas></div>
+    </div>
+    <div class="chart-card">
+      <h2>Heap Memory Over Time</h2>
+      <div class="legend">
+        <span><i style="background:#ff4d5e"></i>Mutable</span>
+        <span><i style="background:#ffc933"></i>CoW</span>
+        <span><i style="background:#2ee08a"></i>Structural</span>
+        <span>&mdash; last 60s, MB</span>
+      </div>
+      <div class="chart-box"><canvas id="chartHeap"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<div class="ticker"><div class="track" id="track"></div></div>
+<div class="status" id="status">connecting…</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const MODE_COLOR = { mutable: '#ff4d5e', cow: '#ffc933', structural: '#2ee08a' };
+  const WINDOW_POINTS = 120;            // 60s at one sample per 500ms
+  const TICKER_SLOTS = 20;
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, d = 1) => Number(n).toFixed(d);
+
+  // ── charts ─────────────────────────────────────────────────────────────
+  // Points carry the strategy that was active when they were sampled, and the
+  // line segment takes its color from that. Switching modes never clears the
+  // series — the whole point is seeing the before and after on one timeline.
+
+  const segColor = (ctx) => {
+    const modes = ctx.chart.$modes || [];
+    return MODE_COLOR[modes[ctx.p1DataIndex]] || '#8b949e';
+  };
+
+  function baseOptions(yTitle, opts = {}) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      normalized: true,
+      interaction: { intersect: false, mode: 'index' },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      elements: { point: { radius: 0 }, line: { borderWidth: 2.5, tension: 0.25 } },
+      scales: {
+        x: {
+          grid: { color: '#20262f' },
+          ticks: { color: '#8b949e', maxTicksLimit: 7, font: { size: 12 } },
+        },
+        y: {
+          beginAtZero: opts.beginAtZero !== false,
+          grid: { color: '#20262f' },
+          ticks: { color: '#8b949e', font: { size: 12 }, precision: 0 },
+          title: { display: true, text: yTitle, color: '#8b949e', font: { size: 12 } },
+        },
+      },
+    };
+  }
+
+  function makeChart(canvasId, yTitle, opts) {
+    const c = new Chart($(canvasId), {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [{
+          data: [],
+          borderColor: '#8b949e',
+          backgroundColor: 'transparent',
+          segment: { borderColor: segColor },
+          fill: false,
+          spanGaps: true,
+        }],
+      },
+      options: baseOptions(yTitle, opts),
+    });
+    c.$modes = [];
+    return c;
+  }
+
+  const chartTorn = makeChart('chartTorn', 'inconsistent reads / 500ms');
+  const chartHeap = makeChart('chartHeap', 'heap used (MB)', { beginAtZero: false });
+
+  function pushPoint(chart, label, value, mode) {
+    chart.data.labels.push(label);
+    chart.data.datasets[0].data.push(value);
+    chart.$modes.push(mode);
+    while (chart.data.labels.length > WINDOW_POINTS) {
+      chart.data.labels.shift();
+      chart.data.datasets[0].data.shift();
+      chart.$modes.shift();
+    }
+    chart.update('none');
+  }
+
+  // ── ticker ─────────────────────────────────────────────────────────────
+  // Fixed DOM slots, duplicated once for a seamless loop. We only ever rewrite
+  // textContent so the CSS scroll animation is never restarted.
+
+  const track = $('track');
+  const slots = [];
+  for (let copy = 0; copy < 2; copy++) {
+    for (let i = 0; i < TICKER_SLOTS; i++) {
+      const cell = document.createElement('span');
+      cell.className = 'cell flat';
+      cell.innerHTML = '<span class="s">—</span><span class="p">—</span>';
+      track.appendChild(cell);
+      slots.push(cell);
+    }
+  }
+
+  function renderTicker(items) {
+    if (!items || !items.length) return;
+    for (let i = 0; i < slots.length; i++) {
+      const it = items[i % TICKER_SLOTS];
+      if (!it) continue;
+      const cell = slots[i];
+      const cls = 'cell ' + (it.dir > 0 ? 'up' : it.dir < 0 ? 'down' : 'flat');
+      if (cell.className !== cls) cell.className = cls;
+      const arrow = it.dir > 0 ? '▲' : it.dir < 0 ? '▼' : '▬';
+      cell.children[0].textContent = it.sym;
+      cell.children[1].textContent = arrow + ' ' + it.price.toFixed(2);
+    }
+  }
+
+  // ── panels ─────────────────────────────────────────────────────────────
+
+  let currentMode = null;
+
+  function setMode(m) {
+    if (m === currentMode) return;
+    currentMode = m;
+    document.querySelectorAll('.modes button').forEach((b) =>
+      b.classList.toggle('on', b.dataset.mode === m));
+    const badge = $('badge');
+    badge.className = 'badge ' + m;
+    badge.textContent =
+      m === 'mutable' ? 'Mutable' : m === 'cow' ? 'Copy-on-Write' : 'Structural Sharing';
+
+    const panel = $('bigo');
+    panel.style.setProperty('--flash', MODE_COLOR[m]);
+    panel.classList.remove('flash');
+    void panel.offsetWidth;          // force reflow so the animation replays
+    panel.classList.add('flash');
+  }
+
+  const classFor = (el, cls) => { el.className = 'v ' + cls; };
+
+  function render(d) {
+    setMode(d.strategy);
+
+    const hit = $('hitRate');
+    hit.innerHTML = fmt(d.hitRate, 1) + '<span class="u">%</span>';
+    classFor(hit, d.hitRate > 95 ? 'good' : d.hitRate >= 80 ? 'warn' : 'bad');
+    $('readsFoot').textContent = Math.round(d.reads * 2).toLocaleString() + ' reads/sec';
+
+    const torn = $('torn');
+    torn.textContent = d.tornTotal.toLocaleString();
+    classFor(torn, d.tornTotal > 0 ? 'bad' : 'good');
+    $('tornFoot').textContent =
+      d.tornPerSec.toLocaleString() + '/sec · ' + fmt(d.tornRatePct, 1) + '% of reads';
+
+    $('latency').innerHTML = fmt(d.avgLatency, 1) + '<span class="u">ms</span>';
+    $('writesFoot').textContent = d.writesPerSec.toLocaleString() + ' writes/sec';
+
+    $('heap').innerHTML = fmt(d.heapMB, 1) + '<span class="u">MB</span>';
+    $('heapFoot').textContent = d.retained.toLocaleString() + ' snapshots retained';
+
+    $('wbig').textContent = d.writeBigO;
+    $('rbig').textContent = d.readBigO;
+    const ok = $('correct');
+    ok.textContent = d.safe ? '✓ SAFE' : '✗ UNSAFE';
+    ok.className = 'correctness ' + (d.safe ? 'good' : 'bad');
+    $('bignote').textContent = d.note;
+
+    const label = new Date(d.t).toLocaleTimeString([], {
+      minute: '2-digit', second: '2-digit',
+    });
+    pushPoint(chartTorn, label, d.torn, d.strategy);
+    pushPoint(chartHeap, label, Number(d.heapMB.toFixed(2)), d.strategy);
+
+    renderTicker(d.ticker);
+
+    $('status').className = 'status';
+    $('status').textContent =
+      'live · ' + d.clients.toLocaleString() + ' clients · ' +
+      (d.warmup ? 'warming up…' : 'sampling every 500ms');
+  }
+
+  // ── wiring ─────────────────────────────────────────────────────────────
+
+  function post(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  document.querySelectorAll('.modes button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setMode(btn.dataset.mode);                       // optimistic
+      post('/api/mode', { strategy: btn.dataset.mode });
+    });
+  });
+
+  const slider = $('clients');
+  let debounce = null;
+  slider.addEventListener('input', () => {
+    $('clientsLabel').textContent = Number(slider.value).toLocaleString();
+    clearTimeout(debounce);
+    debounce = setTimeout(() => post('/api/traffic', { clients: Number(slider.value) }), 200);
+  });
+
+  function connect() {
+    const es = new EventSource('/api/metrics');
+    es.onmessage = (e) => {
+      try { render(JSON.parse(e.data)); } catch (err) { console.error(err); }
+    };
+    es.onerror = () => {
+      $('status').className = 'status err';
+      $('status').textContent = 'metrics stream lost — reconnecting…';
+    };
+  }
+
+  // Start at the slider's initial value so the demo has a baseline of load.
+  $('clientsLabel').textContent = slider.value;
+  post('/api/traffic', { clients: Number(slider.value) });
+  connect();
+})();
+</script>
+</body>
+</html>
